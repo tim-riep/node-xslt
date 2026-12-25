@@ -12,10 +12,11 @@ import { transform, hasErrors } from "../dist/index.js";
 // of the machine: the first version of this test used one calibrated on a
 // fast laptop and failed on a slower CI runner with nothing wrong. A ratio
 // of two timings taken on the same machine in the same process doesn't care
-// how fast that machine is. Each size takes the best of three runs, taken
-// alternately so a slow stretch on a shared runner hits both sizes. With
-// only 4x the data (linear ~4, quadratic ~16) the macos-15-intel runner's
-// noise reached ratios of 9.8 on fixed code; 8x leaves a much wider gap.
+// how fast that machine is. Each size takes its best run, taken alternately
+// so a slow stretch on a shared runner hits both sizes. Noise only ever makes
+// a run slower, so while the ratio is over the limit it keeps measuring for up
+// to a minute: noise washes out of the best times, a quadratic engine doesn't.
+// (Three fixed rounds gave 25.5 on a macOS runner with a linear engine.)
 const stylesheet = `<xsl:stylesheet version="3.0"
   xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
   xmlns:xf="http://www.w3.org/2005/xpath-functions"
@@ -46,16 +47,21 @@ await test("json-to-xml on a wide flat array scales linearly, not quadratically"
   const large = 240_000; // 8x: linear ~8, quadratic ~64
   const inSmall = jsonInput(small);
   const inLarge = jsonInput(large);
+  const limit = 20;
+  const deadline = Date.now() + 60_000;
   let tSmall = Infinity;
   let tLarge = Infinity;
-  for (let r = 0; r < 3; r++) {
+  let ratio = Infinity;
+  let rounds = 0;
+  while (rounds < 3 || (ratio >= limit && Date.now() < deadline)) {
     tSmall = Math.min(tSmall, await engineMs(small, inSmall));
     tLarge = Math.min(tLarge, await engineMs(large, inLarge));
+    ratio = tLarge / Math.max(tSmall, 1);
+    rounds++;
   }
-  const ratio = tLarge / Math.max(tSmall, 1);
-  console.log(`  json-to-xml: ${small} items ${tSmall}ms, ${large} items ${tLarge}ms, ratio ${ratio.toFixed(1)} (linear ~8, quadratic ~64)`);
+  console.log(`  json-to-xml: ${small} items ${tSmall}ms, ${large} items ${tLarge}ms, ratio ${ratio.toFixed(1)} after ${rounds} rounds (linear ~8, quadratic ~64)`);
   assert.ok(
-    ratio < 20,
+    ratio < limit,
     `8x the data took ${ratio.toFixed(1)}x the time (${tSmall}ms -> ${tLarge}ms); linear is ~8, quadratic ~64 — looks quadratic again`,
   );
 });
